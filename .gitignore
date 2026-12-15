@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.venv/
+.venv*/
+
+# C99 RV32 build artifacts (regenerated via c_runtime/build_rv32.ps1)
+c_runtime/build/
+*.o
+*.elf
+*.bin
+*.uf2
+
+# OS / Editor
+.DS_Store
+Thumbs.db
