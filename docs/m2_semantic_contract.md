@@ -151,11 +151,11 @@ Keep CPython `MT19937` as Python's M1.x historical mode (`rng_backend="mt19937"`
 
 ## 6. Current M2 Conformance Scope
 
-- **Historical MT19937 Results**: Python `SimulationConfig(prng_backend="MT19937")` default; unchanged M1.1/M1.2/M1.2.2 behavior (`seed=20261215`: `final_pop=64, births=200, deaths=152, mutations=277, vcost=103033`).
-- **PCG32 V1 Results**: Separate `prng_backend="PAL_PRNG_PCG32_V1"` baseline (`seed=20261215`: distinct stream yielding different evolutionary counts).
+- **Historical MT19937 Results**: Python `SimulationConfig(prng_backend="MT19937")` default; unchanged M1.1/M1.2/M1.2.2 behavior (`seed=20261215`: `final_pop=64, births=200, deaths=152, mutations=277, max_gen=6, shannon=2.603 bits, vcost=103033`).
+- **PCG32 V1 Results**: Separate `prng_backend="PAL_PRNG_PCG32_V1"` baseline (`seed=20261215`: `final_pop=62, births=181, deaths=135, mutations=186, max_gen=6, shannon=3.2537 bits, vcost=101232`).
 - **Established Cross-Language Parity**:
   - **M2.0.2**: Shared `PAL_PRNG_PCG32_V1` PRNG primitives (`next_u32`, `below`, `range_i32`, `Q0.32` Bernoulli).
   - **M2.1.0**: Environment row-major jitter initialization, bounded organism storage, intrusive sibling-linked lineage, and founder construction (`pal_sim_init`).
   - **M2.1.1**: Transactional genome mutation (`pal_mutate_genome`, `pal_mutate_self`), substitution retry-once, operand tweak fallback/wrap, indels, fixed-capacity event buffer overflow handling, and mutation counters ([m2_mutation_conformance.md](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/docs/m2_mutation_conformance.md)).
-  - **M2.1.2**: Freestanding C99 VM interpreter (`pal_interp_execute_tick`), all 10 ISA opcodes (`REPRODUCE` via optional `repro_fn` hook), basal metabolic upkeep, PC wrap/skip/halt semantics, execution-budget throttling, and overflow checks ([m2_interpreter_conformance.md](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/docs/m2_interpreter_conformance.md)).
+  - **M2.1.2**: Freestanding C99 VM interpreter (`pal_interp_execute_tick`), all 10 ISA opcodes (`REPRODUCE` via optional `repro_fn` hook), basal metabolic upkeep, PC wrap/skip/halt semantics, execution-budget throttling, overflow checks, `36/36` C checks, and `16/16` Python-to-C conformance fixtures ([m2_interpreter_conformance.md](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/docs/m2_interpreter_conformance.md)).
 - **Not Yet Established**: Full C99 reproduction, population turn scheduling, full simulation tick loop, and end-to-end multi-tick ecosystem trace parity remain pending (`M2.1.3`+).
