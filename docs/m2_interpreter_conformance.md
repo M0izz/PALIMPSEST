@@ -1,14 +1,14 @@
 # PALIMPSEST — M2.1.2 C Interpreter Engine & Cross-Language Conformance
 
-> **Scope Boundary:** This document specifies and verifies **single-organism VM interpreter execution conformance** ([pal_interp.h](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/include/palimpsest/pal_interp.h), [pal_interp.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/src/pal_interp.c), and environment execution helpers in [pal_env.h](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/include/palimpsest/pal_env.h) / [pal_env.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/src/pal_env.c)) against [interpreter.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/interpreter.py) under `PAL_PRNG_PCG32_V1`. Full reproduction gating, population turn scheduling, full multi-organism simulation loop, and physical Dabao hardware behaviors remain out of scope for M2.1.2.
+> **Scope Boundary:** This document specifies and verifies **single-organism VM interpreter execution conformance** ([pal_interp.h](../c_runtime/include/palimpsest/pal_interp.h), [pal_interp.c](../c_runtime/src/pal_interp.c), and environment execution helpers in [pal_env.h](../c_runtime/include/palimpsest/pal_env.h) / [pal_env.c](../c_runtime/src/pal_env.c)) against [interpreter.py](../src/palimpsest/interpreter.py) under `PAL_PRNG_PCG32_V1`. Full reproduction gating, population turn scheduling, full multi-organism simulation loop, and physical Dabao hardware behaviors remain out of scope for M2.1.2.
 
 ---
 
 ## 1. Interpreter Architecture & Execution Order
 
-Derived directly from [interpreter.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/interpreter.py), [environment.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/environment.py), [instruction_set.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/instruction_set.py), [organism.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/organism.py), and [substrate.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/substrate.py):
+Derived directly from [interpreter.py](../src/palimpsest/interpreter.py), [environment.py](../src/palimpsest/environment.py), [instruction_set.py](../src/palimpsest/instruction_set.py), [organism.py](../src/palimpsest/organism.py), and [substrate.py](../src/palimpsest/substrate.py):
 
-- **Core entrypoint**: `pal_interp_execute_tick(cfg, exec_profile, org, genome, env, rng, tick, hooks, out_result)` in [pal_interp.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/src/pal_interp.c#L145-L500).
+- **Core entrypoint**: `pal_interp_execute_tick(cfg, exec_profile, org, genome, env, rng, tick, hooks, out_result)` in [pal_interp.c](../c_runtime/src/pal_interp.c#L145-L500).
 - **Zero hidden globals / heap**: Operates strictly on caller-supplied structs (`pal_interp_config_t`, optional `pal_exec_cost_profile_t`, `pal_organism_t`, `pal_genome_t`, `pal_environment_t`, `pal_prng_t`, optional `pal_interp_hooks_t`) and populates `pal_exec_result_t`.
 - **Execution order**:
   1. **Pre-execution validation**: Validate non-null arguments, `pal_interp_config_t` (`max_instructions_per_tick` in `[1, PAL_MAX_INSNS_PER_TICK]`, `min_genome_length >= 1`, `max_genome_length <= 64`, `basal_metabolic_cost >= 0`, `reproduction_energy_threshold >= 1`), optional `pal_exec_cost_profile_t`, `env->config`, `pal_organism_t`, alive flag (`!alive` returns `PAL_OK` immediately with zero energy/age mutation), `(grid_x, grid_y)` inside `env`, `pal_genome_t`, and optional `hooks->mutation_events` buffer (`count <= capacity`, non-null `events` when `capacity > 0`) **before** modifying organism or environment state.
@@ -69,14 +69,14 @@ All 10 ISA opcodes (`0..9`) execute identically to Python:
 
 - Full asexual reproduction (`attempt_reproduction`, lineage child allocation, child ID assignment, and memory-accountant reservation) is **not** implemented in M2.1.2.
 - `pal_interp_hooks_t` provides the `pal_interp_repro_fn repro_fn` hook interface (`(parent, env, rng, tick, prefer_adjacent, user_ctx)`). When `hooks == NULL` or `hooks->repro_fn == NULL`, `PAL_OP_REPRODUCE` performs exact VM decode, `energy -= 1`, `vcost` accounting, `execution_count++`, `(pc + 1) % L`, and post-instruction energy checks while incrementing `res.repro_hook_skipped_calls`.
-- In conformance fixtures containing `REPRODUCE(0)` (`F05_combined_mutate_repro_2t`, `F15_forager_4ticks`), Python uses `min_reproduction_age=99` (matching [run_interpreter_conformance_emu.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/run_interpreter_conformance_emu.py#L84-L94)) so Python's reproduction gate rejects child creation before touching RNG or lineage, isolating single-organism interpreter parity. Full reproduction (`reproduction_attempts`, failure-reason counters, offspring creation) belongs to M2.1.3.
+- In conformance fixtures containing `REPRODUCE(0)` (`F05_combined_mutate_repro_2t`, `F15_forager_4ticks`), Python uses `min_reproduction_age=99` (matching [run_interpreter_conformance_emu.py](../c_runtime/run_interpreter_conformance_emu.py#L84-L94)) so Python's reproduction gate rejects child creation before touching RNG or lineage, isolating single-organism interpreter parity. Full reproduction (`reproduction_attempts`, failure-reason counters, offspring creation) belongs to M2.1.3.
 
 ---
 
 ## 5. Python-to-C Conformance Methodology & Results
 
 ### 5.1 Methodology
-[test_interp.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/tests/test_interp.c) runs inside `BaochipRig` (Unicorn RV32) and writes a structured binary snapshot table `g_pal_interp_report` (`magic = 0x50414C34`, `36` unit assertions, plus `16` packed `pal_interp_snap_t` records of `312 B` each). [run_interpreter_conformance_emu.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/run_interpreter_conformance_emu.py) executes the matching scenarios through Python's `Interpreter` (`PAL_PRNG_PCG32_V1`), reads raw Unicorn RAM at `g_pal_interp_report`, and asserts **exact equality** on:
+[test_interp.c](../c_runtime/tests/test_interp.c) runs inside `BaochipRig` (Unicorn RV32) and writes a structured binary snapshot table `g_pal_interp_report` (`magic = 0x50414C34`, `36` unit assertions, plus `16` packed `pal_interp_snap_t` records of `312 B` each). [run_interpreter_conformance_emu.py](../c_runtime/run_interpreter_conformance_emu.py) executes the matching scenarios through Python's `Interpreter` (`PAL_PRNG_PCG32_V1`), reads raw Unicorn RAM at `g_pal_interp_report`, and asserts **exact equality** on:
 - `energy`, `stored_resources`, `r_sense`, `(grid_x, grid_y)`, `pc`, `age`, `alive`, `permanently_halted`, `death_tick`, `death_cause`, `execution_count`, `virtual_cost_total`, `mutation_count`, full genome `(opcode, operand)` pairs
 - `res.virtual_cost`, `instructions_attempted`, `instructions_executed`, `instructions_blocked_by_budget`, `instructions_rejected_by_energy`, `throttled_by_execution_budget`, and all 3 per-opcode 10-element arrays (`instruction_counts`, `throttled_instruction_counts`, `energy_rejected_instruction_counts`)
 - Full 4x4 cell resource array, `env.total_resources()`, `env.total_resources_consumed`, and post-tick PCG32 `(state, inc)`
@@ -104,7 +104,7 @@ All 10 ISA opcodes (`0..9`) execute identically to Python:
 ## 6. RV32 Builds, ELF Sizes, Stack Frames, & BaochipRig Limitations
 
 ### 6.1 Compiled Sizes (`xPack GCC 15.2.0`, `-march=rv32imac_zicsr_zifencei -mabi=ilp32 -std=c99 -Os`)
-*(Note: [link_emu.ld](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/platform/rv32_emu/link_emu.ld) places `.rodata`/`.srodata` inside `.text` in linked ELFs.)*
+*(Note: [link_emu.ld](../c_runtime/platform/rv32_emu/link_emu.ld) places `.rodata`/`.srodata` inside `.text` in linked ELFs.)*
 
 | Artifact | `.text` (B) | `.data` (B) | `.bss` (B) | Total `dec` (B) |
 |---|---:|---:|---:|---:|
@@ -136,37 +136,37 @@ All 10 ISA opcodes (`0..9`) execute identically to Python:
 
 1. **Clean RV32 Build**:
    ```powershell
-   & "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\c_runtime\build_rv32.ps1" -Clean
+   .\c_runtime\build_rv32.ps1 -Clean
    ```
    -> Exit `0`, zero warnings (`-Wall -Wextra -Werror -pedantic`).
 2. **RV32 Foundation Conformance (`run_tests_emu.py`)**:
    ```powershell
-   C:\Users\Moiz\Desktop\PALIMPSEST\.venv-emu\Scripts\python.exe "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\c_runtime\run_tests_emu.py"
+   ..\.venv-emu\Scripts\python.exe c_runtime\run_tests_emu.py
    ```
    -> Exit `0`, **`140/140` PASSED**, `0` violations, PCG32 BIT-EXACT.
 3. **RV32 Runtime State Conformance (`run_state_conformance_emu.py`)**:
    ```powershell
-   C:\Users\Moiz\Desktop\PALIMPSEST\.venv-emu\Scripts\python.exe "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\c_runtime\run_state_conformance_emu.py"
+   ..\.venv-emu\Scripts\python.exe c_runtime\run_state_conformance_emu.py
    ```
    -> Exit `0`, **`35/35` C checks + `4/4` init fixtures PASSED**, `0` violations.
 4. **RV32 Mutation Conformance (`run_mutation_conformance_emu.py`)**:
    ```powershell
-   C:\Users\Moiz\Desktop\PALIMPSEST\.venv-emu\Scripts\python.exe "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\c_runtime\run_mutation_conformance_emu.py"
+   ..\.venv-emu\Scripts\python.exe c_runtime\run_mutation_conformance_emu.py
    ```
    -> Exit `0`, **`29/29` C checks + `16/16` mutation fixtures PASSED**, `0` violations.
 5. **RV32 Interpreter Conformance (`run_interpreter_conformance_emu.py`)**:
    ```powershell
-   C:\Users\Moiz\Desktop\PALIMPSEST\.venv-emu\Scripts\python.exe "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\c_runtime\run_interpreter_conformance_emu.py"
+   ..\.venv-emu\Scripts\python.exe c_runtime\run_interpreter_conformance_emu.py
    ```
    -> Exit `0`, **`36/36` C checks + `16/16` interpreter fixtures PASSED**, `0` violations.
 6. **Full Python Test Suite**:
    ```powershell
-   python -m pytest -c "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\pyproject.toml" "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\tests" -v
+   python -m pytest tests -v
    ```
    -> Exit `0`, **`57/57` PASSED**.
 7. **Historical `MT19937` & `PAL_PRNG_PCG32_V1` Baselines**:
    ```powershell
-   python "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\experiments\run_baseline.py"
-   python "C:\Users\Moiz\Desktop\PALIMPSEST\palimpsest\experiments\run_pcg32_baseline.py"
+   python experiments\run_baseline.py
+   python experiments\run_pcg32_baseline.py
    ```
    -> Both exit `0`; `MT19937` (`final_pop=64, births=200, deaths=152, mutations=277, max_gen=6, shannon=2.603, vcost=103033`) and `PAL_PRNG_PCG32_V1` (`final_pop=62, births=181, deaths=135, mutations=186, max_gen=6, shannon=3.2537, vcost=101232`) match accepted reference reports identically (only host wall-clock timing varies).

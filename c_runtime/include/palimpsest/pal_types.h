@@ -15,7 +15,11 @@ typedef enum {
     PAL_ERR_CAPACITY = 6,
     PAL_ERR_MEMORY_BUDGET = 7,
     PAL_ERR_OVERFLOW = 8,
-    PAL_ERR_INVALID_ARG = 9
+    PAL_ERR_INVALID_ARG = 9,
+    PAL_ERR_UNSUPPORTED = 10,
+    PAL_ERR_TIMEOUT = 11,
+    PAL_ERR_IO = 12,
+    PAL_ERR_CORRUPT = 13
 } pal_status_t;
 
 typedef enum {

@@ -54,4 +54,11 @@ pal_status_t pal_prob_thresh_from_ppm(uint32_t ppm, uint64_t *out_thresh_q32);
 bool pal_prng_bernoulli_q32(pal_prng_t *rng, uint64_t thresh_q32);
 pal_status_t pal_prng_bernoulli_q32_checked(pal_prng_t *rng, uint64_t thresh_q32, bool *out);
 
+/*
+ * Reverse Fisher-Yates shuffle matching Python Pcg32Random.shuffle:
+ *   for i = count - 1 down to 1: j = below(i + 1), swap(items[i], items[j])
+ * Consumes 0 RNG draws when count <= 1.
+ */
+pal_status_t pal_prng_shuffle_u16(pal_prng_t *rng, uint16_t *items, size_t count);
+
 #endif /* PALIMPSEST_PAL_PRNG_H */

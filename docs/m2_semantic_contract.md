@@ -2,7 +2,7 @@
 
 ## 1. Exact Simulation Lifecycle & Tick Order
 
-Derived directly from [simulation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/simulation.py), [environment.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/environment.py), [interpreter.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/interpreter.py), and [reproduction.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/reproduction.py).
+Derived directly from [simulation.py](../src/palimpsest/simulation.py), [environment.py](../src/palimpsest/environment.py), [interpreter.py](../src/palimpsest/interpreter.py), and [reproduction.py](../src/palimpsest/reproduction.py).
 
 ### 1.1 Initialization (`pal_sim_init`)
 
@@ -55,7 +55,7 @@ Derived directly from [simulation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/p
 
 ## 3. Complete Opcode Semantic Table
 
-All `spec.energy_cost` and reference `virtual_cost` values match [instruction_set.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/instruction_set.py). Asymmetric (`ASYMMETRIC_EXPERIMENTAL`) and uniform (`UNIFORM_CAPPED`) virtual costs override only `vcost` via `exec_profile`.
+All `spec.energy_cost` and reference `virtual_cost` values match [instruction_set.py](../src/palimpsest/instruction_set.py). Asymmetric (`ASYMMETRIC_EXPERIMENTAL`) and uniform (`UNIFORM_CAPPED`) virtual costs override only `vcost` via `exec_profile`.
 
 | Opcode | Code | Operands | E-Cost | V-Cost (`Ref / Asym / Unif`) | Exact State & Environment Transition | PC & Yield | Failure / Edge Behavior |
 | --- | ---: | --- | ---: | --- | --- | --- | --- |
@@ -156,6 +156,7 @@ Keep CPython `MT19937` as Python's M1.x historical mode (`rng_backend="mt19937"`
 - **Established Cross-Language Parity**:
   - **M2.0.2**: Shared `PAL_PRNG_PCG32_V1` PRNG primitives (`next_u32`, `below`, `range_i32`, `Q0.32` Bernoulli).
   - **M2.1.0**: Environment row-major jitter initialization, bounded organism storage, intrusive sibling-linked lineage, and founder construction (`pal_sim_init`).
-  - **M2.1.1**: Transactional genome mutation (`pal_mutate_genome`, `pal_mutate_self`), substitution retry-once, operand tweak fallback/wrap, indels, fixed-capacity event buffer overflow handling, and mutation counters ([m2_mutation_conformance.md](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/docs/m2_mutation_conformance.md)).
-  - **M2.1.2**: Freestanding C99 VM interpreter (`pal_interp_execute_tick`), all 10 ISA opcodes (`REPRODUCE` via optional `repro_fn` hook), basal metabolic upkeep, PC wrap/skip/halt semantics, execution-budget throttling, overflow checks, `36/36` C checks, and `16/16` Python-to-C conformance fixtures ([m2_interpreter_conformance.md](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/docs/m2_interpreter_conformance.md)).
-- **Not Yet Established**: Full C99 reproduction, population turn scheduling, full simulation tick loop, and end-to-end multi-tick ecosystem trace parity remain pending (`M2.1.3`+).
+  - **M2.1.1**: Transactional genome mutation (`pal_mutate_genome`, `pal_mutate_self`), substitution retry-once, operand tweak fallback/wrap, indels, fixed-capacity event buffer overflow handling, and mutation counters ([m2_mutation_conformance.md](m2_mutation_conformance.md)).
+  - **M2.1.2**: Freestanding C99 VM interpreter (`pal_interp_execute_tick`), all 10 ISA opcodes (`REPRODUCE` via optional `repro_fn` hook), basal metabolic upkeep, PC wrap/skip/halt semantics, execution-budget throttling, overflow checks, `36/36` C checks, and `16/16` Python-to-C conformance fixtures ([m2_interpreter_conformance.md](m2_interpreter_conformance.md)).
+  - **M2.1.3**: Full C99 asexual reproduction engine (`pal_repro_attempt`), Prepare/Commit admission, Fisher-Yates turn scheduling (`pal_prng_shuffle_u16`), row-major replenishment, deferred newborns, immediate death removal + end-of-tick compaction, pure-integer tick telemetry + separate freestanding summary layer, `21/21` repro checks (`10/10` fixtures), and `29/29` sim checks (`8/8` multi-tick scenarios covering 120-tick M1.2 Conditions A–E) ([m2_simulation_conformance.md](m2_simulation_conformance.md)).
+- **Not Yet Established**: Physical Dabao silicon execution (`COM6`), hardware TRNG/BIO/USB/ReRAM runtime behavior, and multi-thousand-tick archival beyond `PAL_MAX_LINEAGE_NODES = 2048`.

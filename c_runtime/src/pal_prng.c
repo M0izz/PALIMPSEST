@@ -134,3 +134,28 @@ pal_status_t pal_prng_bernoulli_q32_checked(pal_prng_t *rng, uint64_t thresh_q32
     *out = ((uint64_t)draw < thresh_q32);
     return PAL_OK;
 }
+
+pal_status_t pal_prng_shuffle_u16(pal_prng_t *rng, uint16_t *items, size_t count) {
+    size_t i;
+
+    if (rng == NULL) {
+        return PAL_ERR_NULL_ARG;
+    }
+    if (count > 0U && items == NULL) {
+        return PAL_ERR_NULL_ARG;
+    }
+    if (count <= 1U) {
+        return PAL_OK;
+    }
+    if (count > (size_t)UINT32_MAX) {
+        return PAL_ERR_OVERFLOW;
+    }
+
+    for (i = count - 1U; i > 0U; --i) {
+        uint32_t j = pal_prng_below(rng, (uint32_t)(i + 1U));
+        uint16_t tmp = items[i];
+        items[i] = items[j];
+        items[j] = tmp;
+    }
+    return PAL_OK;
+}

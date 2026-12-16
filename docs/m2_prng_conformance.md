@@ -3,7 +3,7 @@
 ## 1. Backend Versioning Policy
 
 - **Historical Default (`"MT19937"`)**: Python `random.Random(seed)`. Preserves all M1.1, M1.1.2, M1.2, and M1.2.2 benchmarks bit-for-bit (`seed=20261215`: `final_pop=64, births=200, deaths=152, mutations=277, vcost=103033`).
-- **Cross-Language Shared Contract (`"PAL_PRNG_PCG32_V1"`)**: Implemented identically in C99 ([pal_prng.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/src/pal_prng.c)) and pure Python ([prng.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/prng.py)) without calling stdlib `random`. Explicitly selectable via `SimulationConfig(prng_backend="PAL_PRNG_PCG32_V1")`; unsupported backend strings raise `ValueError` with zero silent fallback.
+- **Cross-Language Shared Contract (`"PAL_PRNG_PCG32_V1"`)**: Implemented identically in C99 ([pal_prng.c](../c_runtime/src/pal_prng.c)) and pure Python ([prng.py](../src/palimpsest/prng.py)) without calling stdlib `random`. Explicitly selectable via `SimulationConfig(prng_backend="PAL_PRNG_PCG32_V1")`; unsupported backend strings raise `ValueError` with zero silent fallback.
 - **No Global RNG**: All draws go through `Simulation.rng` (never module-level `random.*`).
 
 ---
@@ -80,7 +80,7 @@
 
 ## 4. Simulation & Mutation Random-Draw Order Contract
 
-Every stochastic operation in Python ([simulation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/simulation.py), [environment.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/environment.py), [instruction_set.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/instruction_set.py), [mutation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/mutation.py)) follows this mandatory exact draw sequence:
+Every stochastic operation in Python ([simulation.py](../src/palimpsest/simulation.py), [environment.py](../src/palimpsest/environment.py), [instruction_set.py](../src/palimpsest/instruction_set.py), [mutation.py](../src/palimpsest/mutation.py)) follows this mandatory exact draw sequence:
 
 1. **Grid Resource Jitter (`Environment.__init__`)**:
    - Only if `initial_resource_jitter > 0`, loop `y = 0..height-1`, inner `x = 0..width-1`, drawing `range_i32(-jitter, +jitter)` per cell.

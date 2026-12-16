@@ -417,3 +417,110 @@ pal_status_t pal_env_harvest(
     *out_taken = taken;
     return PAL_OK;
 }
+
+bool pal_env_find_reproduction_cell(
+    const pal_environment_t *env,
+    uint16_t parent_x,
+    uint16_t parent_y,
+    bool prefer_adjacent,
+    uint16_t *out_x,
+    uint16_t *out_y
+) {
+    int32_t d;
+
+    if (env == NULL || out_x == NULL || out_y == NULL) {
+        return false;
+    }
+    if (!pal_env_in_bounds(env, (int32_t)parent_x, (int32_t)parent_y)) {
+        return false;
+    }
+
+    if (!prefer_adjacent && pal_env_can_place(env, (int32_t)parent_x, (int32_t)parent_y)) {
+        *out_x = parent_x;
+        *out_y = parent_y;
+        return true;
+    }
+
+    for (d = 0; d < 4; ++d) {
+        uint16_t tx = 0U;
+        uint16_t ty = 0U;
+        bool valid = false;
+        pal_status_t st = pal_env_resolve_coords(
+            env,
+            (int32_t)parent_x + g_dir_dx[d],
+            (int32_t)parent_y + g_dir_dy[d],
+            &tx,
+            &ty,
+            &valid
+        );
+        if (st == PAL_OK && valid && !(tx == parent_x && ty == parent_y) &&
+            pal_env_can_place(env, (int32_t)tx, (int32_t)ty)) {
+            *out_x = tx;
+            *out_y = ty;
+            return true;
+        }
+    }
+
+    if (prefer_adjacent && pal_env_can_place(env, (int32_t)parent_x, (int32_t)parent_y)) {
+        *out_x = parent_x;
+        *out_y = parent_y;
+        return true;
+    }
+
+    return false;
+}
+
+pal_status_t pal_env_replenish(pal_environment_t *env, int32_t *out_added) {
+    int32_t rate;
+    int32_t cap;
+    int32_t added_this_tick = 0;
+    uint16_t y;
+    uint16_t x;
+    uint64_t next_total = UINT64_C(0);
+    pal_status_t st;
+
+    if (env == NULL) {
+        return PAL_ERR_NULL_ARG;
+    }
+    st = pal_env_config_validate(&env->config);
+    if (st != PAL_OK) {
+        return st;
+    }
+
+    rate = env->config.replenish_rate;
+    cap = env->config.max_cell_resources;
+    if (rate == 0) {
+        if (out_added != NULL) {
+            *out_added = 0;
+        }
+        return PAL_OK;
+    }
+
+    for (y = 0U; y < env->config.height; ++y) {
+        for (x = 0U; x < env->config.width; ++x) {
+            pal_cell_t *cell = pal_env_cell_at(env, x, y);
+            if (cell != NULL && cell->resources < cap) {
+                int32_t avail = cap - cell->resources;
+                int32_t delta = (rate < avail) ? rate : avail;
+                if (added_this_tick > (INT32_MAX - delta)) {
+                    return PAL_ERR_OVERFLOW;
+                }
+                cell->resources += delta;
+                added_this_tick += delta;
+            }
+        }
+    }
+
+    if (!pal_u64_add_checked(
+            env->total_resources_replenished,
+            (uint64_t)(uint32_t)added_this_tick,
+            &next_total
+        )) {
+        return PAL_ERR_OVERFLOW;
+    }
+    env->total_resources_replenished = next_total;
+    if (out_added != NULL) {
+        *out_added = added_this_tick;
+    }
+    return PAL_OK;
+}

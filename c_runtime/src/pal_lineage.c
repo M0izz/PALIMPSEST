@@ -92,6 +92,28 @@ pal_status_t pal_lineage_record_organism(
     return PAL_OK;
 }
 
+pal_status_t pal_lineage_record_death(
+    pal_lineage_tracker_t *tracker,
+    const pal_organism_t *org
+) {
+    pal_lineage_node_t *node;
+
+    if (tracker == NULL || org == NULL) {
+        return PAL_ERR_NULL_ARG;
+    }
+    if (org->alive != 0U) {
+        return PAL_OK;
+    }
+    node = find_node_mut(tracker, org->organism_id);
+    if (node == NULL) {
+        return PAL_ERR_OUT_OF_BOUNDS;
+    }
+    node->alive = 0U;
+    node->death_tick = org->death_tick;
+    node->death_cause = org->death_cause;
+    return PAL_OK;
+}
+
 const pal_lineage_node_t *pal_lineage_find_node(
     const pal_lineage_tracker_t *tracker,
     int32_t organism_id

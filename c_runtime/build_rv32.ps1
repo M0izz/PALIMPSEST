@@ -40,26 +40,39 @@ $CoreSources = @(
     (Join-Path $CRoot "src\pal_env.c"),
     (Join-Path $CRoot "src\pal_organism.c"),
     (Join-Path $CRoot "src\pal_lineage.c"),
-    (Join-Path $CRoot "src\pal_simulation.c"),
     (Join-Path $CRoot "src\pal_mutate.c"),
-    (Join-Path $CRoot "src\pal_interp.c")
+    (Join-Path $CRoot "src\pal_repro.c"),
+    (Join-Path $CRoot "src\pal_interp.c"),
+    (Join-Path $CRoot "src\pal_metrics.c"),
+    (Join-Path $CRoot "src\pal_metrics_summary.c"),
+    (Join-Path $CRoot "src\pal_simulation.c"),
+    (Join-Path $CRoot "src\pal_hal.c"),
+    (Join-Path $CRoot "src\pal_entropy.c"),
+    (Join-Path $CRoot "src\pal_checkpoint.c"),
+    (Join-Path $CRoot "src\pal_observer.c")
 )
 
 $FoundationObjs = @()
 $StateObjs = @()
 $MutateObjs = @()
 $InterpObjs = @()
+$ReproObjs = @()
+$SimObjs = @()
+$PlatObjs = @()
+
 Write-Host "`n=== Compiling Core ISO C99 Modules ==="
 foreach ($src in $CoreSources) {
     $name = [System.IO.Path]::GetFileNameWithoutExtension($src)
     $obj = Join-Path $BuildDir ($name + ".o")
     & $Gcc @ArchFlags @C99StrictFlags -c $src -o $obj
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $src" }
+
     if ($name -in @("pal_prng", "pal_isa", "pal_genome", "pal_memory")) {
         $FoundationObjs += $obj
     }
-    if ($name -notin @("pal_mutate", "pal_interp")) {
+    if ($name -notin @("pal_metrics_summary", "pal_hal", "pal_entropy", "pal_checkpoint", "pal_observer")) {
         $StateObjs += $obj
+        $SimObjs += $obj
     }
     if ($name -in @("pal_prng", "pal_isa", "pal_genome", "pal_organism", "pal_mutate")) {
         $MutateObjs += $obj
@@ -67,6 +80,13 @@ foreach ($src in $CoreSources) {
     if ($name -in @("pal_prng", "pal_isa", "pal_genome", "pal_env", "pal_organism", "pal_mutate", "pal_interp")) {
         $InterpObjs += $obj
     }
+    if ($name -in @("pal_prng", "pal_isa", "pal_genome", "pal_memory", "pal_env", "pal_organism", "pal_lineage", "pal_mutate", "pal_repro")) {
+        $ReproObjs += $obj
+    }
+    if ($name -eq "pal_metrics_summary") {
+        $SimObjs += $obj
+    }
+    $PlatObjs += $obj
     Write-Host "  OK: $(Split-Path -Leaf $src)"
 }
 
@@ -79,44 +99,59 @@ $UartObj = Join-Path $BuildDir "emu_uart.o"
 & $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot "platform\rv32_emu\emu_uart.c") -o $UartObj
 if ($LASTEXITCODE -ne 0) { throw "emu_uart.c failed" }
 
-$TestFundObj = Join-Path $BuildDir "test_foundation.o"
-& $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot "tests\test_foundation.c") -o $TestFundObj
-if ($LASTEXITCODE -ne 0) { throw "test_foundation.c failed" }
+$TestTargets = @(
+    @{ Name = "test_foundation"; Src = "tests\test_foundation.c" },
+    @{ Name = "test_runtime_state"; Src = "tests\test_runtime_state.c" },
+    @{ Name = "test_mutate"; Src = "tests\test_mutate.c" },
+    @{ Name = "test_interp"; Src = "tests\test_interp.c" },
+    @{ Name = "test_repro"; Src = "tests\test_repro.c" },
+    @{ Name = "test_sim"; Src = "tests\test_sim.c" },
+    @{ Name = "m214_batch"; Src = "tests\m214_batch.c" },
+    @{ Name = "test_platform"; Src = "tests\test_platform.c" }
+)
 
-$TestStateObj = Join-Path $BuildDir "test_runtime_state.o"
-& $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot "tests\test_runtime_state.c") -o $TestStateObj
-if ($LASTEXITCODE -ne 0) { throw "test_runtime_state.c failed" }
-
-$TestMutObj = Join-Path $BuildDir "test_mutate.o"
-& $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot "tests\test_mutate.c") -o $TestMutObj
-if ($LASTEXITCODE -ne 0) { throw "test_mutate.c failed" }
-
-$TestInterpObj = Join-Path $BuildDir "test_interp.o"
-& $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot "tests\test_interp.c") -o $TestInterpObj
-if ($LASTEXITCODE -ne 0) { throw "test_interp.c failed" }
+$TestObjs = @{}
+foreach ($t in $TestTargets) {
+    $tobj = Join-Path $BuildDir ($t.Name + ".o")
+    & $Gcc @ArchFlags @C99StrictFlags "-I$CRoot\platform\rv32_emu" -c (Join-Path $CRoot $t.Src) -o $tobj
+    if ($LASTEXITCODE -ne 0) { throw "$($t.Src) failed" }
+    $TestObjs[$t.Name] = $tobj
+}
 
 $LdScript = Join-Path $CRoot "platform\rv32_emu\link_emu.ld"
 
 $FundElf = Join-Path $BuildDir "test_foundation.elf"
-$FundLink = $FoundationObjs + @($Crt0Obj, $UartObj, $TestFundObj)
-& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $FundElf @FundLink -lgcc
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $FundElf @($FoundationObjs + @($Crt0Obj, $UartObj, $TestObjs["test_foundation"])) -lgcc
 if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_foundation.elf" }
 
 $StateElf = Join-Path $BuildDir "test_runtime_state.elf"
-$StateLink = $StateObjs + @($Crt0Obj, $UartObj, $TestStateObj)
-& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $StateElf @StateLink -lgcc
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $StateElf @($StateObjs + @($Crt0Obj, $UartObj, $TestObjs["test_runtime_state"])) -lgcc
 if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_runtime_state.elf" }
 
 $MutElf = Join-Path $BuildDir "test_mutate.elf"
-$MutLink = $MutateObjs + @($Crt0Obj, $UartObj, $TestMutObj)
-& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $MutElf @MutLink -lgcc
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $MutElf @($MutateObjs + @($Crt0Obj, $UartObj, $TestObjs["test_mutate"])) -lgcc
 if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_mutate.elf" }
 
 $InterpElf = Join-Path $BuildDir "test_interp.elf"
-$InterpLink = $InterpObjs + @($Crt0Obj, $UartObj, $TestInterpObj)
-& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $InterpElf @InterpLink -lgcc
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $InterpElf @($InterpObjs + @($Crt0Obj, $UartObj, $TestObjs["test_interp"])) -lgcc
 if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_interp.elf" }
 
-Write-Host "`n=== Section Sizes (Foundation, State, Mutation, Interpreter) ==="
-& $SizeTool -A $InterpElf
-& $SizeTool $InterpObjs $FundElf $StateElf $MutElf $InterpElf
+$ReproElf = Join-Path $BuildDir "test_repro.elf"
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $ReproElf @($ReproObjs + @($Crt0Obj, $UartObj, $TestObjs["test_repro"])) -lgcc
+if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_repro.elf" }
+
+$SimElf = Join-Path $BuildDir "test_sim.elf"
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $SimElf @($SimObjs + @($Crt0Obj, $UartObj, $TestObjs["test_sim"])) -lgcc
+if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_sim.elf" }
+
+$M214Elf = Join-Path $BuildDir "m214_batch.elf"
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $M214Elf @($SimObjs + @($Crt0Obj, $UartObj, $TestObjs["m214_batch"])) -lgcc
+if ($LASTEXITCODE -ne 0) { throw "Linking failed: m214_batch.elf" }
+
+$PlatElf = Join-Path $BuildDir "test_platform.elf"
+& $Gcc @ArchFlags -T $LdScript -nostdlib "-Wl,--gc-sections" -o $PlatElf @($PlatObjs + @($Crt0Obj, $UartObj, $TestObjs["test_platform"])) -lgcc
+if ($LASTEXITCODE -ne 0) { throw "Linking failed: test_platform.elf" }
+
+Write-Host "`n=== Section Sizes ==="
+& $SizeTool -A $SimElf | Select-Object -First 20
+& $SizeTool (Join-Path $BuildDir "pal_repro.o") (Join-Path $BuildDir "pal_metrics.o") (Join-Path $BuildDir "pal_metrics_summary.o") (Join-Path $BuildDir "pal_simulation.o") $FundElf $StateElf $MutElf $InterpElf $ReproElf $SimElf $M214Elf $PlatElf

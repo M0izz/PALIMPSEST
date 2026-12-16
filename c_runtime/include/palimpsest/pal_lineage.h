@@ -40,6 +40,11 @@ pal_status_t pal_lineage_record_organism(
     uint16_t genome_length
 );
 
+pal_status_t pal_lineage_record_death(
+    pal_lineage_tracker_t *tracker,
+    const pal_organism_t *org
+);
+
 const pal_lineage_node_t *pal_lineage_find_node(
     const pal_lineage_tracker_t *tracker,
     int32_t organism_id

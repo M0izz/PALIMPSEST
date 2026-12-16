@@ -6,7 +6,7 @@
 
 ## 1. Authoritative Python Semantics Audited
 
-Derived directly from [mutation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/mutation.py), [instruction_set.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/instruction_set.py), [genome.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/genome.py), [organism.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/organism.py), [reproduction.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/reproduction.py), and [interpreter.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest/interpreter.py).
+Derived directly from [mutation.py](../src/palimpsest/mutation.py), [instruction_set.py](../src/palimpsest/instruction_set.py), [genome.py](../src/palimpsest/genome.py), [organism.py](../src/palimpsest/organism.py), [reproduction.py](../src/palimpsest/reproduction.py), and [interpreter.py](../src/palimpsest/interpreter.py).
 
 1. **Mutation rate interpretation**:
    - Python checks `0.0 <= mutation_rate <= 1.0`. Under `PAL_PRNG_PCG32_V1`, `rate` converts to an integer **Q0.32 threshold** (`[0, 2^32]`) via rounded parts-per-million (`prob_thresh_from_ppm`), stored in C as `uint64_t mutation_rate_q32`.
@@ -33,8 +33,8 @@ Derived directly from [mutation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/pal
 
 ## 2. C99 Implementation Summary (`pal_mutate.h/.c`)
 
-- **Header**: [pal_mutate.h](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/include/palimpsest/pal_mutate.h)
-- **Implementation**: [pal_mutate.c](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/src/pal_mutate.c)
+- **Header**: [pal_mutate.h](../c_runtime/include/palimpsest/pal_mutate.h)
+- **Implementation**: [pal_mutate.c](../c_runtime/src/pal_mutate.c)
 - **Transactional execution**:
   1. Validates all pointers, `pal_mutate_config_t`, input `pal_genome_t` (`[min_length, max_length]`), and `pal_mutation_event_buf_t` (`count <= capacity`, non-null `events` when `capacity > 0`) **before** modifying PRNG, output genome, or event buffers.
   2. Operates on a stack-local `pal_genome_t work` (`130 B`), a local `pal_prng_t work_rng` (`16 B`), and a bounded staging array (`pal_mutation_event_t staged[PAL_MAX_MUTATION_EVENTS]` = `66 * 16 = 1056 B` in `pal_mutate_genome`, `staged[1]` = `16 B` in `pal_mutate_self`).
@@ -73,7 +73,7 @@ Derived directly from [mutation.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/pal
 
 ## 5. Cross-Language Verification Corpus
 
-Executed inside `BaochipRig` ([test_mutate.elf](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/build/test_mutate.elf)) and cross-checked field-by-field in [run_mutation_conformance_emu.py](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/c_runtime/run_mutation_conformance_emu.py):
+Executed inside `BaochipRig` ([test_mutate.elf](../c_runtime/build/test_mutate.elf)) and cross-checked field-by-field in [run_mutation_conformance_emu.py](../c_runtime/run_mutation_conformance_emu.py):
 
 - **29 / 29** C unit tests passed (`0` failed, `0` violations, `160,989` RV32 instructions — emulator instruction count only, not Dabao silicon cycles).
 - **16 / 16** valid & error fixtures matched bit-for-bit (`len`, every `opcode`/`operand`, `events_emitted`, full stored event records, retry counts, exact raw `next_u32()` words consumed, and post-mutation PRNG `(state, inc)`), including rate `0`, substitution-only, operand tweak wrap, insert-only (`seed=32`), delete-only (`seed=47`), multi-op (`seed=20`), fixed-operand `NOOP` fallback (`seed=91`), retry-to-different (`seed=181`), `min_length=1` short-circuit and ins+del growth (`seeds=3, 11`), `max_length=64` blocked insert (`seed=55`), all-miss Bernoulli (`seed=3`), retry-same `NOOP(0)` no-change event (`seed=176`), event-buffer capacity `2` overflow preserving first 2 events (`seed=20`), midstream self-mutation (`seed=1001`), and `exploratory_mutator_genome` (`seed=20261215`), plus invalid genome (`PAL_ERR_INVALID_OPCODE`), invalid config (`PAL_ERR_INVALID_ARG`), and invalid mode / aliased-input protection (`PAL_ERR_INVALID_ARG`).

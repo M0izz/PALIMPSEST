@@ -100,4 +100,22 @@ pal_status_t pal_env_collect_open_cells(
     size_t *out_count
 );
 
+/*
+ * Find placement cell for offspring matching Python Environment.find_reproduction_cell:
+ *   - prefer_adjacent != 0: scan N/E/S/W neighbors (excluding self), then parent cell.
+ *   - prefer_adjacent == 0: scan parent cell first, then N/E/S/W neighbors (excluding self).
+ * Consumes 0 PRNG draws.
+ */
+bool pal_env_find_reproduction_cell(
+    const pal_environment_t *env,
+    uint16_t parent_x,
+    uint16_t parent_y,
+    bool prefer_adjacent,
+    uint16_t *out_x,
+    uint16_t *out_y
+);
+
+/* Row-major replenish matching Python Environment.replenish (0 PRNG draws). */
+pal_status_t pal_env_replenish(pal_environment_t *env, int32_t *out_added);
+
 #endif /* PALIMPSEST_PAL_ENV_H */

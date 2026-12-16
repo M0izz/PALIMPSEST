@@ -52,6 +52,21 @@ pal_status_t pal_organism_init_founder(
     uint16_t y
 );
 
+pal_status_t pal_organism_init_child(
+    pal_organism_t *org,
+    int32_t organism_id,
+    int32_t parent_id,
+    uint16_t genome_slot,
+    int32_t initial_energy,
+    int32_t max_energy,
+    uint32_t max_lifespan,
+    uint16_t x,
+    uint16_t y,
+    uint32_t generation,
+    uint32_t birth_tick,
+    uint16_t inherited_mutation_count
+);
+
 pal_status_t pal_organism_validate(const pal_organism_t *org);
 bool pal_organism_is_founder(const pal_organism_t *org);
 

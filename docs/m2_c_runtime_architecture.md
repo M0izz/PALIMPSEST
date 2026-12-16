@@ -4,7 +4,7 @@
 
 This specification defines a freestanding, portable **C99 (`-std=c99`)** architecture for PALIMPSEST whose execution semantics match the Milestone 1.2.2 Python reference engine while requiring **zero dynamic heap allocation (`malloc`/`free`)**, **zero recursion**, **zero `eval`/`exec`**, and **zero target-specific peripheral dependencies** inside the core engine.
 
-- **Behavioral baseline**: [src/palimpsest/](file:///C:/Users/Moiz/Desktop/PALIMPSEST/palimpsest/src/palimpsest) (`M1.2.2`).
+- **Behavioral baseline**: [src/palimpsest/](../src/palimpsest) (`M1.2.2`).
 - **Compiler baseline observed on host**: `riscv-none-elf-gcc.exe (xPack GNU RISC-V Embedded GCC x86_64) 15.2.0` is available inside `dabao-sdk/`; no Windows host `gcc`, `clang`, or `cl` binary is currently in `PATH`. All core code targets strict ISO C99 + `<stdint.h>`, `<stddef.h>`, `<stdbool.h>` so it compiles identically on RV32IMAC (for `.venv-emu` Unicorn validation) and 64-bit host compilers.
 
 ---
