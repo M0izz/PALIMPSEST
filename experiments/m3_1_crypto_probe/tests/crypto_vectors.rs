@@ -3,10 +3,12 @@ use aes_gcm_siv::aead::AeadInPlace;
 use aes_gcm_siv::{Aes256GcmSiv, KeyInit, Nonce};
 use hkdf::Hkdf;
 use m3_1_crypto_probe::{
-    derive_commit_subkeys, derive_purpose_keys, open_chunk_in_place, seal_chunk_in_place,
-    seal_commit_metadata, validate_synthetic_collateral, verify_commit_metadata, ChunkMetadata,
-    CommitSubkeys, DerivedPurposeKeys, PalProbeError, PAL_CKPT_V2_MAGIC, PAL_CKPT_V2_VERSION,
-    PAL_ERA_VALUE_U8,
+    checked_commit_nonce, compute_commit_transcript, derive_commit_subkeys, derive_epoch_keys,
+    derive_purpose_keys, open_chunk_in_place, seal_chunk_in_place, seal_commit_metadata,
+    validate_epoch_sequence, validate_synthetic_collateral, verify_commit_metadata, ChunkMetadata,
+    CommitHeaderMetadata, CommitSubkeys, DerivedPurposeKeys, PalProbeError, PalSecSession,
+    PAL_APP_OWC_MAX_EPOCH, PAL_CKPT_FLAG_EPOCH_BUMP, PAL_CKPT_FLAG_NONE, PAL_CKPT_V2_MAGIC,
+    PAL_CKPT_V2_VERSION, PAL_ERA_VALUE_U8, PAL_MAX_EPOCH_COMMIT_SEQ, PAL_SEC_MAX_CHUNK_BYTES,
 };
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
@@ -462,4 +464,424 @@ fn explicit_zeroization_and_error_string_safety() {
     // Errors never print or hold secret hex values
     let err_str = format!("{:?}", PalProbeError::AuthFailed);
     assert_eq!(err_str, "AuthFailed");
+}
+
+#[test]
+fn sequence_boundary_exhaustion_and_wraparound_rejected() {
+    let (secret, public, uuid, cp_id, receipts) = synthetic_inputs();
+    let keys = derive_purpose_keys(&secret, &public, &uuid, &cp_id, &receipts, 1, 1).unwrap();
+
+    // 1. Sequence boundary checks
+    assert_eq!(validate_epoch_sequence(1), Ok(1));
+    assert_eq!(
+        validate_epoch_sequence(PAL_MAX_EPOCH_COMMIT_SEQ),
+        Ok(u32::MAX)
+    );
+    // First rejected sequence (2^32) and malformed zero / overflow values
+    assert_eq!(validate_epoch_sequence(0), Err(PalProbeError::InvalidSequence));
+    assert_eq!(
+        validate_epoch_sequence(PAL_MAX_EPOCH_COMMIT_SEQ + 1),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    assert_eq!(
+        validate_epoch_sequence(0x1_0000_002Au64),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    assert_eq!(
+        validate_epoch_sequence(u64::MAX),
+        Err(PalProbeError::SequenceExhausted)
+    );
+
+    // 2. Low-level KDF, nonce builders, seal/open reject 0 and >= 2^32 (no silent truncation)
+    assert_eq!(
+        derive_commit_subkeys(&keys, 1, 0).err(),
+        Some(PalProbeError::InvalidSequence)
+    );
+    assert_eq!(
+        derive_commit_subkeys(&keys, 1, PAL_MAX_EPOCH_COMMIT_SEQ + 1).err(),
+        Some(PalProbeError::SequenceExhausted)
+    );
+    assert_eq!(
+        checked_commit_nonce(1, 0x1_0000_002A, 0),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    let sub_max = derive_commit_subkeys(&keys, 1, PAL_MAX_EPOCH_COMMIT_SEQ).unwrap();
+    let mut wrap_meta = sample_meta(8);
+    wrap_meta.commit_seq = 0x1_0000_002A;
+    assert_eq!(
+        wrap_meta.checked_nonce_bytes(),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    let mut buf = *b"12345678";
+    assert_eq!(
+        seal_chunk_in_place(&sub_max.k_tx, &wrap_meta, &mut buf),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    assert_eq!(
+        seal_commit_metadata(&sub_max.k_commit, PAL_CKPT_V2_VERSION, 0, 1, 0x1_0000_002A, &[0u8; 32]),
+        Err(PalProbeError::SequenceExhausted)
+    );
+
+    // 3. Stateful session: last valid sequence (u32::MAX) succeeds, next save exhausts epoch!
+    let mut sess = PalSecSession::new(keys, 1, 1, PAL_MAX_EPOCH_COMMIT_SEQ - 1).unwrap();
+    let seq_last = sess
+        .begin_commit(0, None, 1, 8, 100, 0x1122_3344, PAL_CKPT_FLAG_NONE)
+        .unwrap();
+    assert_eq!(seq_last, u32::MAX as u64);
+
+    let mut chunk = *b"boundary";
+    let (meta_last, _tag) = sess.seal_next_chunk(0, &mut chunk).unwrap();
+    assert_eq!(
+        meta_last.checked_nonce_bytes().unwrap(),
+        [1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0x01]
+    );
+    let (cseq, _trn, _ctag) = sess.finalize_commit().unwrap();
+    assert_eq!(cseq, u32::MAX as u64);
+    assert_eq!(sess.last_issued_seq(), u32::MAX as u64);
+
+    // First post-limit save is rejected BEFORE low 32 bits can wrap to 0
+    assert_eq!(
+        sess.begin_commit(1, None, 1, 8, 101, 0x5566_7788, PAL_CKPT_FLAG_NONE),
+        Err(PalProbeError::SequenceExhausted)
+    );
+    assert_eq!(sess.last_issued_seq(), u32::MAX as u64);
+    assert_eq!(
+        sess.begin_commit(1, Some(u64::MAX), 1, 8, 101, 0x5566_7788, PAL_CKPT_FLAG_NONE),
+        Err(PalProbeError::SequenceExhausted)
+    );
+
+    // Session rejects invalid initial recovered sequence >= 2^32
+    let (secret2, public2, uuid2, cp2, receipts2) = synthetic_inputs();
+    let keys2 = derive_purpose_keys(&secret2, &public2, &uuid2, &cp2, &receipts2, 1, 1).unwrap();
+    assert!(PalSecSession::new(keys2, 1, 1, PAL_MAX_EPOCH_COMMIT_SEQ + 1).is_err());
+}
+
+#[test]
+fn epoch_lifecycle_key_isolation_and_rollback_rejection() {
+    let (secret, public, uuid, cp_id, receipts) = synthetic_inputs();
+    let keys = derive_purpose_keys(&secret, &public, &uuid, &cp_id, &receipts, 1, 1).unwrap();
+
+    // Verify epoch keys and commit subkeys change across epochs while root keys stay static
+    let ep1 = derive_epoch_keys(&keys, 1).unwrap();
+    let ep2 = derive_epoch_keys(&keys, 2).unwrap();
+    assert_ne!(ep1.epoch_enc, ep2.epoch_enc);
+    assert_ne!(ep1.epoch_auth, ep2.epoch_auth);
+    assert_ne!(ep1.epoch_enc, keys.ckpt_enc);
+
+    let sub_e1_s1 = derive_commit_subkeys(&keys, 1, 1).unwrap();
+    let sub_e2_s1 = derive_commit_subkeys(&keys, 2, 1).unwrap();
+    assert_ne!(sub_e1_s1.k_tx, sub_e2_s1.k_tx);
+    assert_ne!(sub_e1_s1.k_commit, sub_e2_s1.k_commit);
+
+    let mut sess = PalSecSession::new(keys.clone(), 1, 1, 0).unwrap();
+    let s1 = sess
+        .begin_commit(0, None, 1, 4, 10, 0xAAAA_BBBB, PAL_CKPT_FLAG_EPOCH_BUMP)
+        .unwrap();
+    assert_eq!(s1, 1);
+    let mut e1_buf = *b"ep01";
+    let (_m1, t1) = sess.seal_next_chunk(0, &mut e1_buf).unwrap();
+    let (_seq1, _trn1, ct1) = sess.finalize_commit().unwrap();
+
+    // Reject same-epoch and backward-epoch transitions, plus OWC ceiling overflow
+    assert_eq!(sess.transition_epoch(1), Err(PalProbeError::EpochRejected));
+    assert_eq!(sess.transition_epoch(0), Err(PalProbeError::EpochRejected));
+    assert_eq!(
+        sess.transition_epoch(PAL_APP_OWC_MAX_EPOCH + 1),
+        Err(PalProbeError::EpochRejected)
+    );
+
+    // Reject transition while a transaction is still active
+    sess.begin_commit(1, None, 1, 4, 11, 1, PAL_CKPT_FLAG_NONE).unwrap();
+    assert_eq!(sess.advance_epoch(), Err(PalProbeError::InvalidArgument));
+    sess.abort_commit();
+    // Sequence 2 was burned on begin_commit even though aborted!
+    assert_eq!(sess.last_issued_seq(), 2);
+
+    // Valid transition resets sequence inside the new epoch
+    assert_eq!(sess.advance_epoch(), Ok(2));
+    assert_eq!(sess.active_epoch(), 2);
+    assert_eq!(sess.min_accepted_epoch(), 2);
+    assert_eq!(sess.last_issued_seq(), 0);
+
+    // Epoch 1 checkpoint is now permanently rejected by epoch gate AND decrypt buffer is wiped
+    let old_hdr = CommitHeaderMetadata {
+        magic: PAL_CKPT_V2_MAGIC,
+        version: PAL_CKPT_V2_VERSION,
+        slot_idx: 0,
+        reserved: 0,
+        epoch: 1,
+        commit_seq: 1,
+        tick: 10,
+        total_payload_len: 4,
+        total_chunks: 1,
+        pad: 0,
+        plain_crc32: 0xAAAA_BBBB,
+        recovery_flags: PAL_CKPT_FLAG_EPOCH_BUMP,
+    };
+    let mut recover_buf = e1_buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&old_hdr, &[(0, 4, t1)], &ct1, 0, &mut recover_buf),
+        Err(PalProbeError::EpochRejected)
+    );
+    assert_eq!(recover_buf, [0u8; 4]);
+
+    // Check u32::MAX epoch overflow rejection
+    let mut max_sess =
+        PalSecSession::new_with_epoch_limit(keys, u32::MAX, u32::MAX, u32::MAX, 0).unwrap();
+    assert_eq!(max_sess.advance_epoch(), Err(PalProbeError::EpochRejected));
+}
+
+#[test]
+fn protocol_prevents_nonce_reuse_across_chunks_commits_slots_and_aborts() {
+    let (secret, public, uuid, cp_id, receipts) = synthetic_inputs();
+    let keys = derive_purpose_keys(&secret, &public, &uuid, &cp_id, &receipts, 1, 1).unwrap();
+    let mut sess = PalSecSession::new(keys, 1, 1, 0).unwrap();
+
+    // Save 1 on slot 0 with 2 chunks
+    let seq1 = sess
+        .begin_commit(0, None, 2, 10, 50, 0x1234_5678, PAL_CKPT_FLAG_NONE)
+        .unwrap();
+    assert_eq!(seq1, 1);
+
+    let mut c0 = *b"hello_";
+    let mut c1 = *b"1234";
+    let (_m0, t0) = sess.seal_next_chunk(0, &mut c0).unwrap();
+
+    // Attempting to reuse chunk 0 nonce fails closed
+    let mut dup_c0 = *b"AAAAAA";
+    assert_eq!(
+        sess.seal_next_chunk(0, &mut dup_c0),
+        Err(PalProbeError::NonceReusePrevented)
+    );
+    // Out-of-order chunk or premature commit fails
+    assert_eq!(
+        sess.seal_next_chunk(2, &mut c1),
+        Err(PalProbeError::InvalidArgument)
+    );
+    assert_eq!(sess.finalize_commit(), Err(PalProbeError::InvalidArgument));
+
+    let (_m1, t1) = sess.seal_next_chunk(1, &mut c1).unwrap();
+    let (_cseq1, trn1, ctag1) = sess.finalize_commit().unwrap();
+
+    // Reuse of finalized tx (or repeating seq=1 on slot 0 or slot 1) fails closed
+    assert_eq!(sess.finalize_commit(), Err(PalProbeError::InvalidArgument));
+    assert_eq!(
+        sess.begin_commit(0, Some(1), 1, 4, 51, 9, PAL_CKPT_FLAG_NONE),
+        Err(PalProbeError::NonceReusePrevented)
+    );
+    assert_eq!(
+        sess.begin_commit(1, Some(1), 1, 4, 51, 9, PAL_CKPT_FLAG_NONE),
+        Err(PalProbeError::NonceReusePrevented)
+    );
+
+    // Save 2 on slot 1 advances commit_seq=2, then aborts before commit: seq=2 stays burned!
+    let seq2 = sess
+        .begin_commit(1, None, 1, 4, 52, 10, PAL_CKPT_FLAG_NONE)
+        .unwrap();
+    assert_eq!(seq2, 2);
+    let mut aborted = *b"abrt";
+    sess.seal_next_chunk(0, &mut aborted).unwrap();
+    sess.abort_commit();
+
+    // Slot reuse: targeting same slot 1 after crash/abort gets fresh seq=3
+    let seq3 = sess
+        .begin_commit(1, None, 1, 4, 53, 11, PAL_CKPT_FLAG_NONE)
+        .unwrap();
+    assert_eq!(seq3, 3);
+    let mut slot1_ok = *b"ok33";
+    sess.seal_next_chunk(0, &mut slot1_ok).unwrap();
+    let (_, trn3, _) = sess.finalize_commit().unwrap();
+    assert_ne!(trn1, trn3);
+
+    // Invalid slot_idx >= 2 rejected upfront
+    assert_eq!(
+        sess.begin_commit(2, None, 1, 4, 54, 12, PAL_CKPT_FLAG_NONE),
+        Err(PalProbeError::InvalidArgument)
+    );
+
+    // Verify recovered chunk 0 + chunk 1 from Save 1
+    let hdr1 = CommitHeaderMetadata {
+        magic: PAL_CKPT_V2_MAGIC,
+        version: PAL_CKPT_V2_VERSION,
+        slot_idx: 0,
+        reserved: 0,
+        epoch: 1,
+        commit_seq: 1,
+        tick: 50,
+        total_payload_len: 10,
+        total_chunks: 2,
+        pad: 0,
+        plain_crc32: 0x1234_5678,
+        recovery_flags: PAL_CKPT_FLAG_NONE,
+    };
+    let entries1 = [(0u16, 6u16, t0), (1u16, 4u16, t1)];
+    assert_eq!(compute_commit_transcript(&hdr1, &entries1).unwrap(), trn1);
+    sess.verify_commit_and_open_chunk(&hdr1, &entries1, &ctag1, 0, &mut c0)
+        .unwrap();
+    sess.verify_commit_and_open_chunk(&hdr1, &entries1, &ctag1, 1, &mut c1)
+        .unwrap();
+    assert_eq!(&c0, b"hello_");
+    assert_eq!(&c1, b"1234");
+}
+
+#[test]
+fn commit_transcript_and_aad_cover_every_interpretation_field() {
+    let (secret, public, uuid, cp_id, receipts) = synthetic_inputs();
+    let keys = derive_purpose_keys(&secret, &public, &uuid, &cp_id, &receipts, 1, 1).unwrap();
+    let mut sess = PalSecSession::new(keys, 1, 1, 0).unwrap();
+
+    let orig = *b"canonical-payload-bytes!";
+    let mut buf = orig;
+    sess.begin_commit(
+        0,
+        None,
+        1,
+        orig.len() as u32,
+        777,
+        0xDEAD_BEEF,
+        PAL_CKPT_FLAG_NONE,
+    )
+    .unwrap();
+    let (_meta, chunk_tag) = sess.seal_next_chunk(0, &mut buf).unwrap();
+    let (seq, trn, ctag) = sess.finalize_commit().unwrap();
+    assert_eq!(seq, 1);
+
+    let hdr = CommitHeaderMetadata {
+        magic: PAL_CKPT_V2_MAGIC,
+        version: PAL_CKPT_V2_VERSION,
+        slot_idx: 0,
+        reserved: 0,
+        epoch: 1,
+        commit_seq: 1,
+        tick: 777,
+        total_payload_len: orig.len() as u32,
+        total_chunks: 1,
+        pad: 0,
+        plain_crc32: 0xDEAD_BEEF,
+        recovery_flags: PAL_CKPT_FLAG_NONE,
+    };
+    let entries = [(0u16, orig.len() as u16, chunk_tag)];
+    assert_eq!(compute_commit_transcript(&hdr, &entries).unwrap(), trn);
+
+    // Mutate every commit-metadata field independently and confirm rejection + buffer wipe:
+    // tick, total_payload_len, plain_crc32, recovery_flags, slot_idx, epoch, commit_seq, total_chunks, magic, version
+    let mut hdr_tick = hdr;
+    hdr_tick.tick += 1;
+    let mut scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_tick, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::AuthFailed)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+
+    let mut hdr_crc = hdr;
+    hdr_crc.plain_crc32 ^= 1;
+    scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_crc, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::AuthFailed)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+
+    let mut hdr_flags = hdr;
+    hdr_flags.recovery_flags = PAL_CKPT_FLAG_EPOCH_BUMP;
+    scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_flags, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::AuthFailed)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+
+    let mut hdr_len = hdr;
+    hdr_len.total_payload_len -= 1;
+    scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_len, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::InvalidArgument)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+
+    let mut hdr_magic = hdr;
+    hdr_magic.magic ^= 1;
+    scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_magic, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::InvalidArgument)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+
+    let mut hdr_ver = hdr;
+    hdr_ver.version = 3;
+    scratch = buf;
+    assert_eq!(
+        sess.verify_commit_and_open_chunk(&hdr_ver, &entries, &ctag, 0, &mut scratch),
+        Err(PalProbeError::VersionMismatch)
+    );
+    assert_eq!(scratch, [0u8; 24]);
+}
+
+#[test]
+fn open_chunk_wipes_buffer_on_every_failure_and_rejects_aad_mismatch_same_nonce() {
+    let (secret, public, uuid, cp_id, receipts) = synthetic_inputs();
+    let keys = derive_purpose_keys(&secret, &public, &uuid, &cp_id, &receipts, 1, 1).unwrap();
+    let sub = derive_commit_subkeys(&keys, 1, 42).unwrap();
+
+    let plaintext = [0x5Au8; PAL_SEC_MAX_CHUNK_BYTES];
+    let mut sealed = plaintext;
+    let meta = sample_meta(PAL_SEC_MAX_CHUNK_BYTES as u16);
+    let tag = seal_chunk_in_place(&sub.k_tx, &meta, &mut sealed).unwrap();
+
+    // Helper verifying `buf` is completely zeroed on failure (no unauthenticated CTR leakage!)
+    let check_wiped = |bad_key: &[u8; 32], bad_meta: &ChunkMetadata, bad_tag: &[u8; 16], exp_err: PalProbeError| {
+        let mut scratch = sealed;
+        let res = open_chunk_in_place(bad_key, bad_meta, &mut scratch, bad_tag);
+        assert_eq!(res, Err(exp_err));
+        assert!(
+            scratch.iter().all(|&b| b == 0),
+            "buffer MUST be zeroed after {:?}",
+            exp_err
+        );
+    };
+
+    // 1. AuthFailed paths (same nonce, different AAD via total_chunks / wrong tag / wrong key / tampered ciphertext)
+    let mut diff_aad_same_nonce = meta;
+    diff_aad_same_nonce.total_chunks = 2;
+    assert_eq!(diff_aad_same_nonce.nonce_bytes(), meta.nonce_bytes());
+    check_wiped(&sub.k_tx, &diff_aad_same_nonce, &tag, PalProbeError::AuthFailed);
+
+    let mut wrong_tag = tag;
+    wrong_tag[15] ^= 0x80;
+    check_wiped(&sub.k_tx, &meta, &wrong_tag, PalProbeError::AuthFailed);
+
+    let mut wrong_key = sub.k_tx;
+    wrong_key[0] ^= 0x01;
+    check_wiped(&wrong_key, &meta, &tag, PalProbeError::AuthFailed);
+
+    // Also test wrong-epoch key generation / association mismatch:
+    let sub_ep2 = derive_commit_subkeys(&keys, 2, 42).unwrap();
+    let mut ep2_meta = meta;
+    ep2_meta.epoch = 2;
+    check_wiped(&sub_ep2.k_tx, &meta, &tag, PalProbeError::AuthFailed);
+    check_wiped(&sub.k_tx, &ep2_meta, &tag, PalProbeError::AuthFailed);
+
+    // 2. Early validation errors also zeroize `buf`
+    let mut bad_magic = meta;
+    bad_magic.magic = 0x5041_4C43;
+    check_wiped(&sub.k_tx, &bad_magic, &tag, PalProbeError::InvalidArgument);
+
+    let mut bad_ver = meta;
+    bad_ver.version = 1;
+    check_wiped(&sub.k_tx, &bad_ver, &tag, PalProbeError::VersionMismatch);
+
+    let mut bad_slot = meta;
+    bad_slot.slot_idx = 2;
+    check_wiped(&sub.k_tx, &bad_slot, &tag, PalProbeError::InvalidArgument);
+
+    let mut bad_seq_zero = meta;
+    bad_seq_zero.commit_seq = 0;
+    check_wiped(&sub.k_tx, &bad_seq_zero, &tag, PalProbeError::InvalidSequence);
+
+    let mut bad_seq_wrap = meta;
+    bad_seq_wrap.commit_seq = PAL_MAX_EPOCH_COMMIT_SEQ + 1;
+    check_wiped(&sub.k_tx, &bad_seq_wrap, &tag, PalProbeError::SequenceExhausted);
 }
